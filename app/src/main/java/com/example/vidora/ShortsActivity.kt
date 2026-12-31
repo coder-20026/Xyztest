@@ -2,9 +2,10 @@ package com.example.vidora
 
 import android.os.Bundle
 import android.text.Html
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.content.Context
 import android.widget.*
 import androidx.activity.ComponentActivity
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
@@ -27,13 +28,12 @@ class ShortsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val page = LinearLayout(this).apply {
+        val page = SwipeLayout(this) { step -> show(index + step) }.apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
         }
         val view = YouTubePlayerView(this).apply {
             enableAutomaticInitialization = false
-            matchParent()
         }
         title = TextView(this).apply {
             text = "Shorts load ho rahe hain…"
@@ -41,15 +41,6 @@ class ShortsActivity : ComponentActivity() {
             maxLines = 2
             setPadding(24, 16, 24, 16)
         }
-        // Swipe area player ke neeche hai: player ke upar kuch nahi rakhna hota
-        val swipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent) = true
-            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-                if (abs(vy) > abs(vx)) show(index + if (vy < 0) 1 else -1)
-                return true
-            }
-        })
-        title.setOnTouchListener { _, e -> swipe.onTouchEvent(e) }
         val buttons = LinearLayout(this)
         listOf("▲ Pichla" to -1, "▼ Agla" to 1).forEach { (label, step) ->
             buttons.addView(Button(this).apply {
@@ -70,6 +61,9 @@ class ShortsActivity : ComponentActivity() {
             }
             override fun onStateChange(youTubePlayer: YouTubePlayer, state: PlayerConstants.PlayerState) {
                 if (state == PlayerConstants.PlayerState.ENDED) show(index + 1)
+            }
+            override fun onError(youTubePlayer: YouTubePlayer, error: PlayerConstants.PlayerError) {
+                show(index + 1)
             }
         }, IFramePlayerOptions.Builder(this).controls(1).build())
         load()
@@ -103,12 +97,23 @@ class ShortsActivity : ComponentActivity() {
                         s.getString("channelTitle"), ""
                     )
                 }
-                found to json.optString("nextPageToken")
+                // Sirf 60 second tak ke videos rakhein
+                val ids = found.joinToString(",") { it.id }
+                val details = JSONObject(URL("https://www.googleapis.com/youtube/v3/videos?part=contentDetails" +
+                    "&id=$ids&key=${BuildConfig.YT_API_KEY}").readText()).getJSONArray("items")
+                val small = (0 until details.length()).map { details.getJSONObject(it) }
+                    .filter {
+                        val time = it.getJSONObject("contentDetails").getString("duration")
+                        time.matches(Regex("PT(\\d+S|1M|1M0S)"))
+                    }
+                    .map { it.getString("id") }.toSet()
+                found.filter { it.id in small } to json.optString("nextPageToken")
             }
             runOnUiThread {
                 loading = false
                 result.onSuccess { (found, token) ->
                     val first = shorts.isEmpty()
+                    if (first && found.isEmpty()) title.text = "Koi Short nahi mila"
                     shorts.addAll(found)
                     nextPage = token
                     if (first) show(0)
@@ -116,4 +121,33 @@ class ShortsActivity : ComponentActivity() {
             }
         }
     }
+}
+
+// Vertical swipe pakadta hai, simple tap player tak jaane deta hai
+class SwipeLayout(context: Context, private val onSwipe: (Int) -> Unit) : LinearLayout(context) {
+    private var startX = 0f
+    private var startY = 0f
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            startX = e.x
+            startY = e.y
+        }
+        val dy = abs(e.y - startY)
+        return e.actionMasked == MotionEvent.ACTION_MOVE && dy > slop && dy > abs(e.x - startX)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            startX = e.x
+            startY = e.y
+        }
+        if (e.actionMasked == MotionEvent.ACTION_UP && abs(e.y - startY) > slop * 4) {
+            onSwipe(if (e.y < startY) 1 else -1)
+        }
+        return true
+    }
+
+    override fun requestDisallowInterceptTouchEvent(disallow: Boolean) {}
 }

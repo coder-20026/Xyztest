@@ -100,7 +100,17 @@ class MainActivity : ComponentActivity() {
                 load(reset = true)
             },
             tab("▶ Shorts") { startActivity(Intent(this, ShortsActivity::class.java)) },
-            tab("⌕ Search") { search.visibility = View.VISIBLE; search.requestFocus() }
+            tab("⌕ Search") {
+                player?.pause()
+                pendingId = null
+                watchBox.visibility = View.GONE
+                search.visibility = View.VISIBLE
+                search.requestFocus()
+                search.post {
+                    getSystemService(InputMethodManager::class.java)
+                        .showSoftInput(search, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
         ).forEach { nav.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
         playerView = YouTubePlayerView(this).apply { enableAutomaticInitialization = false }
         nowPlaying = TextView(this).apply { textSize = 17f; setPadding(dp(12), dp(8), dp(12), dp(12)) }
