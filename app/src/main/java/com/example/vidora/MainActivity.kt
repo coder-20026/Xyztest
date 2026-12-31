@@ -1,6 +1,10 @@
 package com.example.vidora
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.os.Bundle
 import android.text.Html
 import android.view.*
@@ -34,6 +38,7 @@ class MainActivity : ComponentActivity() {
     private var pendingId: String? = null
     private var exitFull: (() -> Unit)? = null
     private var query = ""
+    private var category = ""
     private var nextPage = ""
     private var loading = false
     private var request = 0
@@ -57,6 +62,46 @@ class MainActivity : ComponentActivity() {
                 true
             }
         }
+        search.visibility = View.GONE
+        val top = TextView(this).apply {
+            text = "Vidora"
+            textSize = 22f
+            setTextColor(Color.rgb(45, 212, 191))
+            setPadding(dp(14), dp(12), dp(14), dp(8))
+        }
+        val chips = LinearLayout(this)
+        listOf("All" to "", "Music" to "10", "Gaming" to "20", "Entertainment" to "24").forEach { (name, cat) ->
+            chips.addView(Button(this).apply {
+                text = name
+                isAllCaps = false
+                setOnClickListener {
+                    category = cat
+                    query = ""
+                    search.setText("")
+                    load(reset = true)
+                }
+            })
+        }
+        val chipBar = HorizontalScrollView(this).apply { addView(chips) }
+        fun tab(name: String, action: () -> Unit) = TextView(this).apply {
+            text = name
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(14))
+            setOnClickListener { action() }
+        }
+        val nav = LinearLayout(this)
+        listOf(
+            tab("⌂ Home") {
+                search.visibility = View.GONE
+                search.setText("")
+                query = ""
+                category = ""
+                load(reset = true)
+            },
+            tab("▶ Shorts") { startActivity(Intent(this, ShortsActivity::class.java)) },
+            tab("⌕ Search") { search.visibility = View.VISIBLE; search.requestFocus() }
+        ).forEach { nav.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
         playerView = YouTubePlayerView(this).apply { enableAutomaticInitialization = false }
         nowPlaying = TextView(this).apply { textSize = 17f; setPadding(dp(12), dp(8), dp(12), dp(12)) }
         watchBox = LinearLayout(this).apply {
@@ -71,15 +116,14 @@ class MainActivity : ComponentActivity() {
             override fun getItem(i: Int) = videos[i]
             override fun getItemId(i: Int) = i.toLong()
             override fun getView(i: Int, old: View?, parent: ViewGroup): View {
-                val row = old as LinearLayout? ?: LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP },
-                        LinearLayout.LayoutParams(-1, dp(200)))
-                    addView(TextView(context).apply { setPadding(dp(12), dp(8), dp(12), dp(18)) })
-                }
+                val row = old as LinearLayout? ?: card()
                 val v = videos[i]
                 (row.getChildAt(0) as ImageView).load(v.thumb)
-                (row.getChildAt(1) as TextView).text = "${v.title}\n${v.channel}"
+                val info = row.getChildAt(1) as LinearLayout
+                (info.getChildAt(0) as TextView).text = v.channel.take(1).uppercase()
+                val texts = info.getChildAt(1) as LinearLayout
+                (texts.getChildAt(0) as TextView).text = v.title
+                (texts.getChildAt(1) as TextView).text = v.channel
                 return row
             }
         }
@@ -94,9 +138,12 @@ class MainActivity : ComponentActivity() {
             })
         }
 
+        page.addView(top)
         page.addView(search)
+        page.addView(chipBar)
         page.addView(watchBox)
         page.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        page.addView(nav)
         root.addView(page)
         root.addView(full)
         setContentView(root)
@@ -144,6 +191,34 @@ class MainActivity : ComponentActivity() {
         load(reset = true)
     }
 
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP },
+            LinearLayout.LayoutParams(-1, dp(210)))
+        val info = LinearLayout(context).apply { setPadding(dp(12), dp(10), dp(12), dp(20)) }
+        info.addView(TextView(context).apply {
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(15, 118, 110))
+            }
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        val texts = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        texts.addView(TextView(context).apply {
+            textSize = 15f
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(Color.WHITE)
+        })
+        texts.addView(TextView(context).apply { textSize = 12f })
+        info.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(info)
+    }
+
     private fun play(v: Video) {
         pendingId = v.id
         nowPlaying.text = v.title
@@ -160,7 +235,8 @@ class MainActivity : ComponentActivity() {
         val id = ++request
         val base = "https://www.googleapis.com/youtube/v3/"
         var url = if (query.isEmpty())
-            "${base}videos?part=snippet&chart=mostPopular&regionCode=IN"
+            "${base}videos?part=snippet&chart=mostPopular&regionCode=IN" +
+                (if (category.isEmpty()) "" else "&videoCategoryId=$category")
         else
             "${base}search?part=snippet&type=video&videoEmbeddable=true&q=${URLEncoder.encode(query, "UTF-8")}"
         url += "&maxResults=25&key=${BuildConfig.YT_API_KEY}"
