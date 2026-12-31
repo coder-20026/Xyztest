@@ -1,0 +1,204 @@
+package com.example.vidora
+
+import android.content.pm.ActivityInfo
+import android.os.Bundle
+import android.text.Html
+import android.view.*
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.*
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import coil.load
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.FullscreenListener
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import kotlin.concurrent.thread
+
+data class Video(val id: String, val title: String, val channel: String, val thumb: String)
+
+class MainActivity : ComponentActivity() {
+    private val videos = mutableListOf<Video>()
+    private lateinit var adapter: BaseAdapter
+    private lateinit var playerView: YouTubePlayerView
+    private lateinit var nowPlaying: TextView
+    private lateinit var watchBox: LinearLayout
+    private var player: YouTubePlayer? = null
+    private var pendingId: String? = null
+    private var exitFull: (() -> Unit)? = null
+    private var query = ""
+    private var nextPage = ""
+    private var loading = false
+    private var request = 0
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = FrameLayout(this).apply { fitsSystemWindows = true }
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val full = FrameLayout(this).apply { visibility = View.GONE }
+
+        val search = EditText(this).apply {
+            hint = "Search videos"
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { v, _, _ ->
+                query = v.text.toString().trim()
+                load(reset = true)
+                getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0)
+                true
+            }
+        }
+        playerView = YouTubePlayerView(this).apply { enableAutomaticInitialization = false }
+        nowPlaying = TextView(this).apply { textSize = 17f; setPadding(dp(12), dp(8), dp(12), dp(12)) }
+        watchBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(playerView)
+            addView(nowPlaying)
+        }
+
+        adapter = object : BaseAdapter() {
+            override fun getCount() = videos.size
+            override fun getItem(i: Int) = videos[i]
+            override fun getItemId(i: Int) = i.toLong()
+            override fun getView(i: Int, old: View?, parent: ViewGroup): View {
+                val row = old as LinearLayout? ?: LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP },
+                        LinearLayout.LayoutParams(-1, dp(200)))
+                    addView(TextView(context).apply { setPadding(dp(12), dp(8), dp(12), dp(18)) })
+                }
+                val v = videos[i]
+                (row.getChildAt(0) as ImageView).load(v.thumb)
+                (row.getChildAt(1) as TextView).text = "${v.title}\n${v.channel}"
+                return row
+            }
+        }
+        val list = ListView(this).apply {
+            adapter = this@MainActivity.adapter
+            setOnItemClickListener { _, _, i, _ -> play(videos[i]) }
+            setOnScrollListener(object : AbsListView.OnScrollListener {
+                override fun onScrollStateChanged(v: AbsListView, state: Int) {}
+                override fun onScroll(v: AbsListView, first: Int, visible: Int, total: Int) {
+                    if (total > 0 && first + visible >= total - 3 && nextPage.isNotEmpty()) load(reset = false)
+                }
+            })
+        }
+
+        page.addView(search)
+        page.addView(watchBox)
+        page.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(page)
+        root.addView(full)
+        setContentView(root)
+
+        playerView.addFullscreenListener(object : FullscreenListener {
+            override fun onEnterFullscreen(fullscreenView: View, exitFullscreen: () -> Unit) {
+                exitFull = exitFullscreen
+                page.visibility = View.GONE
+                full.visibility = View.VISIBLE
+                full.addView(fullscreenView)
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+            override fun onExitFullscreen() {
+                exitFull = null
+                full.removeAllViews()
+                full.visibility = View.GONE
+                page.visibility = View.VISIBLE
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        })
+        lifecycle.addObserver(playerView)
+        playerView.initialize(object : AbstractYouTubePlayerListener() {
+            override fun onReady(youTubePlayer: YouTubePlayer) {
+                player = youTubePlayer
+                pendingId?.let { youTubePlayer.loadVideo(it, 0f) }
+            }
+            override fun onError(youTubePlayer: YouTubePlayer, error: PlayerConstants.PlayerError) {
+                toast("Ye video yahan play nahi ho sakta ($error)")
+            }
+        }, IFramePlayerOptions.Builder(this).controls(1).fullscreen(1).build())
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    exitFull != null -> exitFull?.invoke()
+                    watchBox.visibility == View.VISIBLE -> {
+                        player?.pause()
+                        pendingId = null
+                        watchBox.visibility = View.GONE
+                    }
+                    else -> finish()
+                }
+            }
+        })
+        load(reset = true)
+    }
+
+    private fun play(v: Video) {
+        pendingId = v.id
+        nowPlaying.text = v.title
+        watchBox.visibility = View.VISIBLE
+        player?.loadVideo(v.id, 0f)
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+
+    private fun load(reset: Boolean) {
+        if (loading && !reset) return
+        loading = true
+        if (reset) nextPage = ""
+        val id = ++request
+        val base = "https://www.googleapis.com/youtube/v3/"
+        var url = if (query.isEmpty())
+            "${base}videos?part=snippet&chart=mostPopular&regionCode=IN"
+        else
+            "${base}search?part=snippet&type=video&videoEmbeddable=true&q=${URLEncoder.encode(query, "UTF-8")}"
+        url += "&maxResults=25&key=${BuildConfig.YT_API_KEY}"
+        if (nextPage.isNotEmpty()) url += "&pageToken=$nextPage"
+
+        thread {
+            val result = runCatching {
+                val c = URL(url).openConnection() as HttpURLConnection
+                c.connectTimeout = 10000
+                c.readTimeout = 10000
+                check(c.responseCode == 200) { "API error ${c.responseCode}: key ya quota check karein" }
+                val json = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+                val items = json.getJSONArray("items")
+                val found = (0 until items.length()).map { i ->
+                    val item = items.getJSONObject(i)
+                    val s = item.getJSONObject("snippet")
+                    Video(
+                        item.optJSONObject("id")?.getString("videoId") ?: item.getString("id"),
+                        Html.fromHtml(s.getString("title"), Html.FROM_HTML_MODE_LEGACY).toString(),
+                        s.getString("channelTitle"),
+                        s.getJSONObject("thumbnails").getJSONObject("high").getString("url")
+                    )
+                }
+                found to json.optString("nextPageToken")
+            }
+            runOnUiThread {
+                if (id != request) return@runOnUiThread
+                loading = false
+                result.onSuccess { (found, token) ->
+                    if (reset) videos.clear()
+                    videos.addAll(found)
+                    nextPage = token
+                    adapter.notifyDataSetChanged()
+                }.onFailure {
+                    nextPage = ""
+                    toast(it.message ?: "Internet check karein")
+                }
+            }
+        }
+    }
+}
