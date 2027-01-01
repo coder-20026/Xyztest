@@ -1,8 +1,11 @@
 package com.example.vidora
 
+import android.graphics.Color
 import android.os.Bundle
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.text.Html
-import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.content.Context
@@ -24,34 +27,33 @@ class ShortsActivity : ComponentActivity() {
     private var player: YouTubePlayer? = null
     private var nextPage = ""
     private var loading = false
-    private lateinit var title: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val page = SwipeLayout(this) { step -> show(index + step) }.apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
+            setBackgroundColor(Color.BLACK)
         }
         val view = YouTubePlayerView(this).apply {
             enableAutomaticInitialization = false
         }
-        title = TextView(this).apply {
-            text = "Shorts load ho rahe hain…"
-            gravity = Gravity.CENTER
-            maxLines = 2
-            setPadding(24, 16, 24, 16)
+        val back = TextView(this).apply {
+            text = "←"
+            textSize = 28f
+            contentDescription = "Back"
+            setTextColor(Color.WHITE)
+            setPadding(40, 12, 40, 12)
+            setOnClickListener { finish() }
         }
-        val buttons = LinearLayout(this)
-        listOf("▲ Pichla" to -1, "▼ Agla" to 1).forEach { (label, step) ->
-            buttons.addView(Button(this).apply {
-                text = label
-                setOnClickListener { show(index + step) }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-        }
+        // Back button player ke upar ki kaali patti mein hai
+        page.addView(back, LinearLayout.LayoutParams(-2, -2))
         page.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
-        page.addView(title, LinearLayout.LayoutParams(-1, (110 * resources.displayMetrics.density).toInt()))
-        page.addView(buttons)
         setContentView(page)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
 
         lifecycle.addObserver(view)
         view.initialize(object : AbstractYouTubePlayerListener() {
@@ -72,10 +74,11 @@ class ShortsActivity : ComponentActivity() {
     private fun show(i: Int) {
         val v = shorts.getOrNull(i) ?: return
         index = i
-        title.text = "${v.title}\n${v.channel}"
         player?.loadVideo(v.id, 0f)
         if (i >= shorts.size - 3 && nextPage.isNotEmpty()) load()
     }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
     private fun load() {
         if (loading) return
@@ -113,11 +116,11 @@ class ShortsActivity : ComponentActivity() {
                 loading = false
                 result.onSuccess { (found, token) ->
                     val first = shorts.isEmpty()
-                    if (first && found.isEmpty()) title.text = "Koi Short nahi mila"
+                    if (first && found.isEmpty()) toast("Koi Short nahi mila")
                     shorts.addAll(found)
                     nextPage = token
                     if (first) show(0)
-                }.onFailure { title.text = "Shorts load nahi hue. Internet ya API quota check karein." }
+                }.onFailure { toast("Shorts load nahi hue. Internet ya API quota check karein.") }
             }
         }
     }

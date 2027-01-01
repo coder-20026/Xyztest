@@ -100,16 +100,12 @@ class MainActivity : ComponentActivity() {
                 load(reset = true)
             },
             tab("▶ Shorts") { startActivity(Intent(this, ShortsActivity::class.java)) },
-            tab("⌕ Search") {
-                player?.pause()
-                pendingId = null
-                watchBox.visibility = View.GONE
-                search.visibility = View.VISIBLE
-                search.requestFocus()
-                search.post {
-                    getSystemService(InputMethodManager::class.java)
-                        .showSoftInput(search, InputMethodManager.SHOW_IMPLICIT)
-                }
+            tab("👤 Profile") {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Profile")
+                    .setMessage("Guest user. Sign-in abhi available nahi hai.")
+                    .setPositiveButton("OK", null)
+                    .show()
             }
         ).forEach { nav.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
         playerView = YouTubePlayerView(this).apply { enableAutomaticInitialization = false }
@@ -148,7 +144,27 @@ class MainActivity : ComponentActivity() {
             })
         }
 
-        page.addView(top)
+        val searchIcon = TextView(this).apply {
+            text = "🔍"
+            textSize = 22f
+            contentDescription = "Search"
+            setPadding(dp(16), dp(10), dp(16), dp(8))
+            setOnClickListener {
+                player?.pause()
+                pendingId = null
+                watchBox.visibility = View.GONE
+                search.visibility = View.VISIBLE
+                search.requestFocus()
+                search.post {
+                    getSystemService(InputMethodManager::class.java)
+                        .showSoftInput(search, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+        }
+        val header = LinearLayout(this)
+        header.addView(top, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(searchIcon)
+        page.addView(header)
         page.addView(search)
         page.addView(chipBar)
         page.addView(watchBox)
